@@ -1,0 +1,83 @@
+name: Build WebAssembly release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: qemu-wasm-release-main
+  cancel-in-progress: true
+
+jobs:
+  release:
+    name: Build and publish qemu-wasm
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build QEMU WebAssembly bundle
+        run: nix build -L .#qemu-wasm
+
+      - name: Verify and package release bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat result/QEMU_REVISION)" = "$GITHUB_SHA"
+          mkdir -p dist
+          SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$GITHUB_SHA")"
+          tar \
+            --dereference \
+            --sort=name \
+            --mtime="@$SOURCE_DATE_EPOCH" \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
+            -C result \
+            -czf dist/qemu-wasm.tar.gz \
+            .
+          cd dist
+          sha256sum qemu-wasm.tar.gz > qemu-wasm.tar.gz.sha256
+          sha256sum --check qemu-wasm.tar.gz.sha256
+
+      - name: Publish latest GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::12}"
+          TAG="qemu-wasm-$SHORT_SHA"
+          TITLE="QEMU WebAssembly $SHORT_SHA"
+          NOTES="Automated WebAssembly build for commit $GITHUB_SHA. The tarball contains the JavaScript loader, WebAssembly module, pthread worker, PC firmware, QEMU license, and exact source revision required by the rKernel web frontend."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              dist/qemu-wasm.tar.gz \
+              dist/qemu-wasm.tar.gz.sha256 \
+              --clobber
+            gh release edit "$TAG" \
+              --latest \
+              --title "$TITLE" \
+              --notes "$NOTES"
+          else
+            gh release create "$TAG" \
+              dist/qemu-wasm.tar.gz \
+              dist/qemu-wasm.tar.gz.sha256 \
+              --target "$GITHUB_SHA" \
+              --latest \
+              --title "$TITLE" \
+              --notes "$NOTES"
+          fi

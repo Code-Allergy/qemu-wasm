@@ -18,6 +18,16 @@ the required PC firmware, QEMU's license, and a ``QEMU_REVISION`` provenance
 file.  rKernel consumes this repository as a submodule for local development;
 release archives are intended for downstream CI and deployment builds.
 
+Every successful push to ``main`` publishes a per-commit GitHub release and
+marks it as latest.  Downstream CI uses the stable release assets:
+
+* ``qemu-wasm.tar.gz``
+* ``qemu-wasm.tar.gz.sha256``
+
+The archive preserves the Nix package output layout, so it can be extracted
+and staged without rebuilding QEMU.  The ``QEMU_REVISION`` file inside records
+the exact commit that produced the bundle.
+
 The browser-specific bridge files are original rKernel work and use
 GPL-2.0-or-later.  The wasm64 backend derives from the upstream-review series
 by Koichi Tokunaga.  Existing QEMU licensing and authorship remain unchanged.
