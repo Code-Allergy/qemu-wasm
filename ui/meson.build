@@ -198,3 +198,6 @@ if have_system
 endif
 
 modules += {'ui': ui_modules}
+
+# rKernel browser bridge
+system_ss.add(files('rkernel-web.c'))

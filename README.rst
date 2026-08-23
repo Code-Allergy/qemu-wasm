@@ -1,3 +1,27 @@
+====================
+QEMU WebAssembly fork
+====================
+
+This repository is the browser-focused QEMU fork used by rKernel.  It is
+based on upstream QEMU snapshot ``eea8fe61b8be`` and carries the wasm64 TCG
+backend, multi-threaded TCG integration, bounded browser code cache, rKernel
+display/input/serial bridge, and synchronous in-memory block backend.
+
+The reproducible WebAssembly build is the default Nix flake package:
+
+.. code-block:: shell
+
+  nix build .#qemu-wasm
+
+The output contains the Emscripten JavaScript, WebAssembly and worker files,
+the required PC firmware, QEMU's license, and a ``QEMU_REVISION`` provenance
+file.  rKernel consumes this repository as a submodule for local development;
+release archives are intended for downstream CI and deployment builds.
+
+The browser-specific bridge files are original rKernel work and use
+GPL-2.0-or-later.  The wasm64 backend derives from the upstream-review series
+by Koichi Tokunaga.  Existing QEMU licensing and authorship remain unchanged.
+
 ===========
 QEMU README
 ===========

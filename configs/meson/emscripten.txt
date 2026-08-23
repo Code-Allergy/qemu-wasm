@@ -1,13 +1,11 @@
+# rKernel's browser link profile for upstream QEMU's Emscripten host.
+
 [built-in options]
-c_args = ['-pthread']
-cpp_args = ['-pthread']
-objc_args = ['-pthread']
-# -sPROXY_TO_PTHREAD link time flag always requires -pthread even during
-# configuration so explicitly add the flag here.
-c_link_args = ['-pthread','-sASYNCIFY=1','-sPROXY_TO_PTHREAD=1','-sFORCE_FILESYSTEM','-sALLOW_TABLE_GROWTH','-sTOTAL_MEMORY=2GB','-sWASM_BIGINT','-sEXPORT_ES6=1','-sASYNCIFY_IMPORTS=ffi_call_js','-sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,TTY,FS']
-cpp_link_args = ['-pthread','-sASYNCIFY=1','-sPROXY_TO_PTHREAD=1','-sFORCE_FILESYSTEM','-sALLOW_TABLE_GROWTH','-sTOTAL_MEMORY=2GB','-sWASM_BIGINT','-sEXPORT_ES6=1','-sASYNCIFY_IMPORTS=ffi_call_js','-sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,TTY,FS']
+c_args = ['-pthread','-DEMSCRIPTEN=1','-msimd128']
+cpp_args = ['-pthread','-DEMSCRIPTEN=1','-msimd128']
+objc_args = ['-pthread','-DEMSCRIPTEN=1']
+c_link_args = ['-pthread','-msimd128','-sASYNCIFY=1','-sPTHREAD_POOL_SIZE=16','-sPTHREAD_POOL_SIZE_STRICT=2','-sSTACK_SIZE=4194304','-sDEFAULT_PTHREAD_STACK_SIZE=4194304','-sINITIAL_MEMORY=1610612736','-sALLOW_MEMORY_GROWTH=0','-sFORCE_FILESYSTEM=1','-sALLOW_TABLE_GROWTH=1','-sWASM_BIGINT=1','-sMODULARIZE=1','-sEXPORT_ES6=1','-sEXPORT_NAME=createRKernelQemu','-sENVIRONMENT=web,worker','-sASYNCIFY_IMPORTS=ffi_call_js,_emscripten_receive_on_main_thread_js','-sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,TTY,FS,callMain,HEAPU8']
+cpp_link_args = ['-pthread','-msimd128','-sASYNCIFY=1','-sPTHREAD_POOL_SIZE=16','-sPTHREAD_POOL_SIZE_STRICT=2','-sSTACK_SIZE=4194304','-sDEFAULT_PTHREAD_STACK_SIZE=4194304','-sINITIAL_MEMORY=1610612736','-sALLOW_MEMORY_GROWTH=0','-sFORCE_FILESYSTEM=1','-sALLOW_TABLE_GROWTH=1','-sWASM_BIGINT=1','-sMODULARIZE=1','-sEXPORT_ES6=1','-sEXPORT_NAME=createRKernelQemu','-sENVIRONMENT=web,worker','-sASYNCIFY_IMPORTS=ffi_call_js,_emscripten_receive_on_main_thread_js','-sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,TTY,FS,callMain,HEAPU8']
 
 [project options]
-# Workaround for failure to find glib-2.0 when building idef parser,
-# this may be a bug in the cross-build setup used by emscripten:
 hexagon_idef_parser = false

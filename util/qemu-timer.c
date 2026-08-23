@@ -40,6 +40,10 @@
 #include <poll.h>
 #endif
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/threading.h>
+#endif
+
 #ifdef CONFIG_PRCTL_PR_SET_TIMERSLACK
 #include <sys/prctl.h>
 #endif
@@ -326,6 +330,30 @@ int qemu_timeout_ns_to_ms(int64_t ns)
  */
 int qemu_poll_ns(GPollFD *fds, guint nfds, int64_t timeout)
 {
+#ifdef __EMSCRIPTEN__
+    int ret;
+    int timeout_ms;
+
+    /*
+     * Emscripten's synchronous poll syscall probes readiness but does not
+     * honor a non-zero timeout on the main runtime thread. QEMU therefore
+     * spins its main loop continuously. The runtime lives in a dedicated
+     * browser Worker, so a short pthread sleep can yield the host CPU safely.
+     * Probe first to preserve immediately ready descriptors, and cap the
+     * sleep so descriptors that become ready cannot be delayed indefinitely.
+     */
+    ret = g_poll(fds, nfds, 0);
+    if (ret != 0 || timeout == 0) {
+        return ret;
+    }
+
+    timeout_ms = qemu_timeout_ns_to_ms(timeout);
+    if (timeout_ms < 0 || timeout_ms > 10) {
+        timeout_ms = 10;
+    }
+    emscripten_thread_sleep(timeout_ms);
+    return 0;
+#else
 #ifdef CONFIG_PPOLL
     if (timeout < 0) {
         return ppoll((struct pollfd *)fds, nfds, NULL, NULL);
@@ -344,6 +372,7 @@ int qemu_poll_ns(GPollFD *fds, guint nfds, int64_t timeout)
     }
 #else
     return g_poll(fds, nfds, qemu_timeout_ns_to_ms(timeout));
+#endif
 #endif
 }
 

@@ -1,0 +1,46 @@
+{
+  "nodes": {
+    "keycodemapdb": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1677604609,
+        "narHash": "sha256-EQrnBAXQhllbVCHpOsgREzYGncMUPEIoWFGnjo+hrH4=",
+        "ref": "refs/heads/master",
+        "rev": "f5772a62ec52591ff6870b7e8ef32482371f22c6",
+        "shallow": true,
+        "type": "git",
+        "url": "https://gitlab.com/qemu-project/keycodemapdb.git"
+      },
+      "original": {
+        "rev": "f5772a62ec52591ff6870b7e8ef32482371f22c6",
+        "shallow": true,
+        "type": "git",
+        "url": "https://gitlab.com/qemu-project/keycodemapdb.git"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1785318670,
+        "narHash": "sha256-dN6Ou5x/+23FZLEpYP3IffO+NyJFzUlGumt1uu3MMaY=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0954f7ee2f6bb3dc7d4e3d0d8bcb8fd4bde4cfc5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0954f7ee2f6bb3dc7d4e3d0d8bcb8fd4bde4cfc5",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "keycodemapdb": "keycodemapdb",
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

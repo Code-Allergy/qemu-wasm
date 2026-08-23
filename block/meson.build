@@ -168,3 +168,6 @@ subdir('export')
 subdir('monitor')
 
 modules += {'block': block_modules}
+
+# rKernel browser synchronous in-memory block protocol
+block_ss.add(files('rkernel-memory-block.c'))
