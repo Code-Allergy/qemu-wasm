@@ -41,7 +41,7 @@
 #define RK_WEB_INPUT_CAPACITY 128
 #define RK_WEB_SERIAL_INPUT_CAPACITY 4096
 #define RK_WEB_REQUEST_INTERVAL_MS 1
-#define RK_WEB_SERIAL_INPUT_INTERVAL_MS 10
+#define RK_WEB_SERIAL_INPUT_INTERVAL_MS 50
 
 typedef struct RkWebKeyEvent {
     uint16_t linux_keycode;
