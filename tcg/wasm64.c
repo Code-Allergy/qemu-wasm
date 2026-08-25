@@ -67,17 +67,6 @@ EM_JS_PRE(void*, instantiate_wasm, (void *wasm_begin,
     const memory_v = new DataView(HEAP8.buffer);
     const pending_index = Math.trunc(DEC_PTR(compilations_pending) / 4);
     const compilation_after_address = DEC_PTR(compilation_after_ms);
-    const wasm = HEAP8.subarray(DEC_PTR(wasm_begin),
-                                DEC_PTR(wasm_begin) + wasm_size);
-    var helper = {};
-    helper.u = () => {
-        return (Asyncify.state != Asyncify.State.Unwinding) ? 1 : 0;
-    };
-    for (var i = 0; i < import_vec_size / 8; i++) {
-        const idx = memory_v.getBigInt64(
-            DEC_PTR(import_vec_begin) + i * 8, true);
-        helper[i] = wasmTable.get(ENC_WASM_TABLE_IDX(idx));
-    }
     const compilationState = Atomics.compareExchange(HEAP32, pending_index, 0, 1);
     if (compilationState !== 0) {
         return ENC_PTR(compilationState === 2 ? 0 : -1);
@@ -90,7 +79,29 @@ EM_JS_PRE(void*, instantiate_wasm, (void *wasm_begin,
         }
         memory_v.setFloat64(compilation_after_address,
                             now + compilation_interval_ms, true);
-        const mod = new WebAssembly.Module(new Uint8Array(wasm));
+
+        /*
+         * Do this work only after acquiring the global compiler slot.  A hot
+         * vCPU can otherwise rebuild the helper object (including a JS-to-Wasm
+         * table lookup for every helper) on every rejected promotion attempt.
+         */
+        const helper = {
+            u: () => (Asyncify.state != Asyncify.State.Unwinding) ? 1 : 0,
+        };
+        for (let i = 0; i < import_vec_size / 8; i++) {
+            const idx = memory_v.getBigInt64(
+                DEC_PTR(import_vec_begin) + i * 8, true);
+            helper[i] = wasmTable.get(ENC_WASM_TABLE_IDX(idx));
+        }
+
+        /*
+         * WebAssembly.Module consumes a BufferSource synchronously.  Passing
+         * the heap view directly avoids copying every TB into a second
+         * Uint8Array before the engine copies/decodes it itself.
+         */
+        const wasm = HEAP8.subarray(DEC_PTR(wasm_begin),
+                                    DEC_PTR(wasm_begin) + wasm_size);
+        const mod = new WebAssembly.Module(wasm);
         const inst = new WebAssembly.Instance(mod, {
                 "env" : {
                     "memory" : wasmMemory,
