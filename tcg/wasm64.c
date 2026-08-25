@@ -40,6 +40,65 @@
 #define EVICTION_SCAN_BUDGET 512
 #define EVICTION_BATCH 64
 #define EVICTION_INTERVAL_MS 100.0
+#define EXECUTION_METRICS_PUBLISH_QUANTUM 50000
+#define EXECUTION_METRICS_SAMPLE_PERIOD 256
+
+enum RkWebWasmTcgMetric {
+    RK_WEB_WASM_TCG_PUBLISHED_EXECUTIONS,
+    RK_WEB_WASM_TCG_TCI_EXECUTION_SAMPLES,
+    RK_WEB_WASM_TCG_COMPILE_ATTEMPTS,
+    RK_WEB_WASM_TCG_COMPILE_SUCCESSES,
+    RK_WEB_WASM_TCG_COMPILE_RETRIES,
+    RK_WEB_WASM_TCG_COMPILE_FAILURES,
+    RK_WEB_WASM_TCG_COMPILE_TIME_US,
+    RK_WEB_WASM_TCG_COMPILE_THROTTLE_DEFERRALS,
+    RK_WEB_WASM_TCG_CACHE_RESERVATION_MISSES,
+    RK_WEB_WASM_TCG_EVICTION_SCANS,
+    RK_WEB_WASM_TCG_EVICTIONS,
+    RK_WEB_WASM_TCG_REHEATS,
+    RK_WEB_WASM_TCG_MAINTENANCE_CHECKS,
+    RK_WEB_WASM_TCG_VCPU_YIELDS,
+    RK_WEB_WASM_TCG_GC_COMPLETIONS,
+    RK_WEB_WASM_TCG_CIRCUIT_BREAKER_TRIPS,
+    RK_WEB_WASM_TCG_CIRCUIT_BREAKER_REJECTS,
+    RK_WEB_WASM_TCG_METRIC_COUNT,
+};
+
+struct RkWebWasmTcgMetricsV1 {
+    uint32_t abi_version;
+    uint32_t bytes;
+    uint64_t execution_publish_quantum;
+    uint64_t execution_sample_period;
+    uint64_t counters[RK_WEB_WASM_TCG_METRIC_COUNT];
+};
+
+_Static_assert(sizeof(struct RkWebWasmTcgMetricsV1) == 160,
+               "browser metrics ABI layout changed");
+
+static struct RkWebWasmTcgMetricsV1 wasm_tcg_metrics = {
+    .abi_version = 1,
+    .bytes = sizeof(struct RkWebWasmTcgMetricsV1),
+    .execution_publish_quantum = EXECUTION_METRICS_PUBLISH_QUANTUM,
+    .execution_sample_period = EXECUTION_METRICS_SAMPLE_PERIOD,
+};
+
+EMSCRIPTEN_KEEPALIVE uintptr_t rk_web_wasm_tcg_metrics_address(void)
+{
+    return (uintptr_t)&wasm_tcg_metrics;
+}
+
+static inline void wasm_tcg_metric_inc(enum RkWebWasmTcgMetric metric)
+{
+    qatomic_inc(&wasm_tcg_metrics.counters[metric]);
+}
+
+static inline void wasm_tcg_metric_add(enum RkWebWasmTcgMetric metric,
+                                       uint64_t value)
+{
+    if (value != 0) {
+        qatomic_add(&wasm_tcg_metrics.counters[metric], value);
+    }
+}
 
 static __thread int instantiate_num = INSTANTIATE_NUM_BOOT;
 static int compilations_pending_global;
@@ -112,7 +171,7 @@ EM_JS_PRE(void*, instantiate_wasm, (void *wasm_begin,
                 `continuing on TCI`);
         }
         Atomics.store(HEAP32, pending_index, 2);
-        return ENC_PTR(0);
+        return ENC_PTR(-2);
     } finally {
         if (Atomics.load(HEAP32, pending_index) !== 2) {
             Atomics.store(HEAP32, pending_index, 0);
@@ -792,6 +851,7 @@ static void add_instance(wasm_tb_func tb_func, void *tb_ptr)
     instances_live_local++;
 
     qatomic_inc(&instances_compiled_total);
+    wasm_tcg_metric_inc(RK_WEB_WASM_TCG_COMPILE_SUCCESSES);
 }
 
 static __thread int instance_pending_gc;
@@ -831,6 +891,8 @@ static int remove_cold_instances(void)
     }
     instances_live_local -= removed;
     instance_pending_gc += removed;
+    wasm_tcg_metric_add(RK_WEB_WASM_TCG_EVICTION_SCANS, scanned);
+    wasm_tcg_metric_add(RK_WEB_WASM_TCG_EVICTIONS, removed);
     return removed;
 }
 
@@ -847,6 +909,7 @@ static bool reserve_instance(void)
         return true;
     }
     qatomic_dec(&instances_global);
+    wasm_tcg_metric_inc(RK_WEB_WASM_TCG_CACHE_RESERVATION_MISSES);
     return false;
 }
 
@@ -868,6 +931,7 @@ static wasm_tb_func get_instance_from_tb(void *tb_ptr)
          */
         set_counter_local(tb_ptr, -INSTANTIATE_CACHE_REHEAT);
         set_info_local(tb_ptr, NULL);
+        wasm_tcg_metric_inc(RK_WEB_WASM_TCG_REHEATS);
         return NULL;
     }
     instance_recent[elm - instances] = 1;
@@ -877,6 +941,8 @@ static wasm_tb_func get_instance_from_tb(void *tb_ptr)
 static void check_gc_completion(void)
 {
     if (instance_done_gc > 0) {
+        wasm_tcg_metric_add(RK_WEB_WASM_TCG_GC_COMPLETIONS,
+                            instance_done_gc);
         qatomic_sub(&instances_global, instance_done_gc);
         instance_pending_gc -= instance_done_gc;
         instance_done_gc = 0;
@@ -896,10 +962,37 @@ EM_JS_PRE(void, init_wasm_js, (void *instance_done_gc),
     };
 });
 
-#define MAX_EXEC_NUM 50000
+#define MAX_EXEC_NUM EXECUTION_METRICS_PUBLISH_QUANTUM
 static __thread int exec_cnt = MAX_EXEC_NUM;
+static __thread uint64_t tci_execution_samples_pending;
+static __thread uint64_t compile_throttle_deferrals_pending;
+static __thread bool execution_metrics_first_publish = true;
 static __thread double instance_maintenance_ms;
 static __thread double instance_compile_after_ms;
+
+static inline uintptr_t execute_tci(CPUArchState *env)
+{
+    if ((exec_cnt & (EXECUTION_METRICS_SAMPLE_PERIOD - 1)) == 0) {
+        tci_execution_samples_pending++;
+    }
+    return tcg_qemu_tb_exec_tci(env);
+}
+
+static inline void publish_execution_metrics(void)
+{
+    uint64_t executions = execution_metrics_first_publish ?
+                          MAX_EXEC_NUM - 1 : MAX_EXEC_NUM;
+
+    wasm_tcg_metric_add(RK_WEB_WASM_TCG_PUBLISHED_EXECUTIONS, executions);
+    wasm_tcg_metric_add(RK_WEB_WASM_TCG_TCI_EXECUTION_SAMPLES,
+                        tci_execution_samples_pending);
+    wasm_tcg_metric_add(RK_WEB_WASM_TCG_COMPILE_THROTTLE_DEFERRALS,
+                        compile_throttle_deferrals_pending);
+    tci_execution_samples_pending = 0;
+    compile_throttle_deferrals_pending = 0;
+    execution_metrics_first_publish = false;
+}
+
 static inline void trysleep(void)
 {
     /*
@@ -907,20 +1000,24 @@ static inline void trysleep(void)
      * to the browser periodically and allow browsers doing tasks.
      */
     if (--exec_cnt == 0) {
+        publish_execution_metrics();
         if (instantiate_num != INSTANTIATE_NUM_HOT &&
             emscripten_get_now() - instantiate_start_ms >= INSTANTIATE_HOT_DELAY_MS) {
             instantiate_num = INSTANTIATE_NUM_HOT;
         }
         double now = emscripten_get_now();
         if (now >= instance_maintenance_ms) {
+            wasm_tcg_metric_inc(RK_WEB_WASM_TCG_MAINTENANCE_CHECKS);
             instance_maintenance_ms = now + EVICTION_INTERVAL_MS;
             if (instance_pending_gc > 0) {
+                wasm_tcg_metric_inc(RK_WEB_WASM_TCG_VCPU_YIELDS);
                 emscripten_sleep(0);
                 check_gc_completion();
             } else if (should_evict_instances()) {
                 int removed = remove_cold_instances();
 
                 if (removed > 0) {
+                    wasm_tcg_metric_inc(RK_WEB_WASM_TCG_VCPU_YIELDS);
                     emscripten_sleep(0);
                     check_gc_completion();
                 }
@@ -965,23 +1062,27 @@ uintptr_t tcg_qemu_tb_exec(CPUArchState *env, const void *v_tb_ptr)
             /*
              * Run it on TCI because the counter value is small
              */
-            res = tcg_qemu_tb_exec_tci(env);
+            res = execute_tci(env);
         } else if (emscripten_get_now() < instance_compile_after_ms) {
+            compile_throttle_deferrals_pending++;
             set_counter_local(ctx.tb_ptr,
                               instantiate_num - INSTANTIATE_COMPILE_RETRY);
-            res = tcg_qemu_tb_exec_tci(env);
+            res = execute_tci(env);
         } else if (!reserve_instance()) {
             /*
              * The cache is full. Maintenance runs at a bounded periodic
              * checkpoint; this execution stays on TCI without scanning.
              */
             set_counter_local(ctx.tb_ptr, -INSTANTIATE_CACHE_REHEAT);
-            res = tcg_qemu_tb_exec_tci(env);
+            res = execute_tci(env);
         } else {
             /*
              * Instantiate and run the Wasm module
              */
             struct WasmTBHeader *header = (struct WasmTBHeader *)ctx.tb_ptr;
+            double compile_started_ms = emscripten_get_now();
+
+            wasm_tcg_metric_inc(RK_WEB_WASM_TCG_COMPILE_ATTEMPTS);
             tb_func = (wasm_tb_func)instantiate_wasm(header->wasm_ptr,
                                                      header->wasm_size,
                                                      header->import_ptr,
@@ -989,20 +1090,32 @@ uintptr_t tcg_qemu_tb_exec(CPUArchState *env, const void *v_tb_ptr)
                                                      &compilations_pending_global,
                                                      &compilation_after_ms_global,
                                                      INSTANTIATE_COMPILE_INTERVAL_MS);
+            double compile_elapsed_ms = emscripten_get_now() -
+                                        compile_started_ms;
+            wasm_tcg_metric_add(RK_WEB_WASM_TCG_COMPILE_TIME_US,
+                                (uint64_t)(compile_elapsed_ms * 1000.0));
             instance_compile_after_ms = emscripten_get_now() +
                                         INSTANTIATE_COMPILE_INTERVAL_MS;
             if (tb_func == (wasm_tb_func)(uintptr_t)-1) {
+                wasm_tcg_metric_inc(RK_WEB_WASM_TCG_COMPILE_RETRIES);
                 qatomic_dec(&instances_global);
                 set_counter_local(ctx.tb_ptr,
                                   instantiate_num - INSTANTIATE_COMPILE_RETRY);
-                res = tcg_qemu_tb_exec_tci(env);
+                res = execute_tci(env);
+            } else if (tb_func == (wasm_tb_func)(uintptr_t)(-2)) {
+                wasm_tcg_metric_inc(RK_WEB_WASM_TCG_COMPILE_FAILURES);
+                wasm_tcg_metric_inc(RK_WEB_WASM_TCG_CIRCUIT_BREAKER_TRIPS);
+                qatomic_dec(&instances_global);
+                set_counter_local(ctx.tb_ptr, -INSTANTIATE_CACHE_REHEAT);
+                res = execute_tci(env);
             } else if (tb_func) {
                 add_instance(tb_func, ctx.tb_ptr);
                 res = call_wasm_tb(tb_func, &ctx);
             } else {
+                wasm_tcg_metric_inc(RK_WEB_WASM_TCG_CIRCUIT_BREAKER_REJECTS);
                 qatomic_dec(&instances_global);
                 set_counter_local(ctx.tb_ptr, -INSTANTIATE_CACHE_REHEAT);
-                res = tcg_qemu_tb_exec_tci(env);
+                res = execute_tci(env);
             }
         }
         if (!ctx.tb_ptr) {
