@@ -41,6 +41,7 @@
 #define RK_WEB_INPUT_CAPACITY 128
 #define RK_WEB_SERIAL_INPUT_CAPACITY 4096
 #define RK_WEB_REQUEST_INTERVAL_MS 1
+#define RK_WEB_KEY_INPUT_INTERVAL_MS 10
 #define RK_WEB_SERIAL_INPUT_INTERVAL_MS 50
 
 typedef struct RkWebKeyEvent {
@@ -66,6 +67,7 @@ static _Atomic uint32_t rk_web_interaction_generation;
 static RkWebKeyEvent rk_web_input[RK_WEB_INPUT_CAPACITY];
 static _Atomic uint32_t rk_web_input_head;
 static _Atomic uint32_t rk_web_input_tail;
+static int64_t rk_web_key_input_next_ms;
 static _Atomic uint32_t rk_web_reset_requested;
 static uint8_t rk_web_serial_input[RK_WEB_SERIAL_INPUT_CAPACITY];
 static _Atomic uint32_t rk_web_serial_input_head;
@@ -121,6 +123,7 @@ static void rk_web_drain_requests(void)
                                          memory_order_relaxed);
     uint32_t head = atomic_load_explicit(&rk_web_input_head,
                                          memory_order_acquire);
+    int64_t now_ms = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
     bool dispatched_key = false;
 
     /*
@@ -129,13 +132,14 @@ static void rk_web_drain_requests(void)
      * complete pair in one callback can outrun the emulated i8042/IRQ path
      * even though the shared browser ring itself drains successfully.
      */
-    if (tail != head) {
+    if (tail != head && now_ms >= rk_web_key_input_next_ms) {
         RkWebKeyEvent event = rk_web_input[tail];
 
         qemu_input_event_send_key_linux(rk_web_dcl.con,
                                         event.linux_keycode,
                                         event.down != 0);
         tail = (tail + 1) % RK_WEB_INPUT_CAPACITY;
+        rk_web_key_input_next_ms = now_ms + RK_WEB_KEY_INPUT_INTERVAL_MS;
         dispatched_key = true;
     }
     atomic_store_explicit(&rk_web_input_tail, tail, memory_order_release);
