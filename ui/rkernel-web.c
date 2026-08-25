@@ -15,6 +15,7 @@
 #include "qemu/error-report.h"
 #include "qemu/timer.h"
 #include "chardev/char.h"
+#include "hw/char/serial.h"
 #include "hw/core/cpu.h"
 #include "system/cpus.h"
 #include "system/runstate.h"
@@ -69,6 +70,7 @@ static _Atomic uint32_t rk_web_reset_requested;
 static uint8_t rk_web_serial_input[RK_WEB_SERIAL_INPUT_CAPACITY];
 static _Atomic uint32_t rk_web_serial_input_head;
 static _Atomic uint32_t rk_web_serial_input_tail;
+static _Atomic uint32_t rk_web_serial_irq_retriggers;
 static int64_t rk_web_serial_input_next_ms;
 static Chardev *rk_web_serial;
 static QEMUTimer *rk_web_request_timer;
@@ -100,6 +102,7 @@ RK_WEB_EXPORT uintptr_t rk_web_reset_requested_address(void);
 RK_WEB_EXPORT uintptr_t rk_web_serial_input_address(void);
 RK_WEB_EXPORT uintptr_t rk_web_serial_input_head_address(void);
 RK_WEB_EXPORT uintptr_t rk_web_serial_input_tail_address(void);
+RK_WEB_EXPORT uintptr_t rk_web_serial_irq_retriggers_address(void);
 RK_WEB_EXPORT int rk_web_key_event(uint32_t linux_keycode, int down);
 RK_WEB_EXPORT void rk_web_reset(void);
 
@@ -184,6 +187,11 @@ static void rk_web_drain_requests(void)
                                       memory_order_release);
                 atomic_fetch_add_explicit(&rk_web_interaction_generation, 1,
                                           memory_order_release);
+                rk_web_serial_input_next_ms =
+                    now_ms + RK_WEB_SERIAL_INPUT_INTERVAL_MS;
+            } else if (serial_retrigger_pending_irq(rk_web_serial->fe)) {
+                atomic_fetch_add_explicit(&rk_web_serial_irq_retriggers, 1,
+                                          memory_order_relaxed);
                 rk_web_serial_input_next_ms =
                     now_ms + RK_WEB_SERIAL_INPUT_INTERVAL_MS;
             }
@@ -531,6 +539,11 @@ RK_WEB_EXPORT uintptr_t rk_web_serial_input_head_address(void)
 RK_WEB_EXPORT uintptr_t rk_web_serial_input_tail_address(void)
 {
     return (uintptr_t)&rk_web_serial_input_tail;
+}
+
+RK_WEB_EXPORT uintptr_t rk_web_serial_irq_retriggers_address(void)
+{
+    return (uintptr_t)&rk_web_serial_irq_retriggers;
 }
 
 RK_WEB_EXPORT int rk_web_key_event(uint32_t linux_keycode, int down)

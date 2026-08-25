@@ -623,6 +623,25 @@ static void serial_receive1(void *opaque, const uint8_t *buf, int size)
     serial_update_irq(s);
 }
 
+bool serial_retrigger_pending_irq(CharFrontend *frontend)
+{
+    SerialState *s;
+
+    if (!frontend || frontend->chr_can_read != serial_can_receive1 ||
+        !frontend->opaque) {
+        return false;
+    }
+    s = frontend->opaque;
+    if (s->iir & UART_IIR_NO_INT) {
+        return false;
+    }
+
+    /* Preserve the UART's asserted level after synthesizing a fresh edge. */
+    qemu_irq_lower(s->irq);
+    qemu_irq_raise(s->irq);
+    return true;
+}
+
 static void serial_event(void *opaque, QEMUChrEvent event)
 {
     SerialState *s = opaque;

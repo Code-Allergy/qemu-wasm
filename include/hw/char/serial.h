@@ -82,6 +82,15 @@ struct SerialState {
 extern const VMStateDescription vmstate_serial;
 extern const MemoryRegionOps serial_io_ops;
 
+/*
+ * Reasserts an already-pending 16550 interrupt for polling character
+ * backends. Returns false when the frontend is not a 16550 or no cause is
+ * pending. This is intentionally not part of ordinary UART emulation; it is a
+ * recovery hook for hosts that cannot rely on a blocked main loop to preserve
+ * an edge while the guest route is temporarily masked.
+ */
+bool serial_retrigger_pending_irq(CharFrontend *frontend);
+
 #define TYPE_SERIAL "serial"
 OBJECT_DECLARE_SIMPLE_TYPE(SerialState, SERIAL)
 
