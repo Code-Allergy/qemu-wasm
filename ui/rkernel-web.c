@@ -40,6 +40,7 @@
 #define RK_WEB_INPUT_CAPACITY 128
 #define RK_WEB_SERIAL_INPUT_CAPACITY 4096
 #define RK_WEB_REQUEST_INTERVAL_MS 1
+#define RK_WEB_SERIAL_INPUT_INTERVAL_MS 10
 
 typedef struct RkWebKeyEvent {
     uint16_t linux_keycode;
@@ -68,6 +69,7 @@ static _Atomic uint32_t rk_web_reset_requested;
 static uint8_t rk_web_serial_input[RK_WEB_SERIAL_INPUT_CAPACITY];
 static _Atomic uint32_t rk_web_serial_input_head;
 static _Atomic uint32_t rk_web_serial_input_tail;
+static int64_t rk_web_serial_input_next_ms;
 static Chardev *rk_web_serial;
 static QEMUTimer *rk_web_request_timer;
 
@@ -158,15 +160,19 @@ static void rk_web_drain_requests(void)
             &rk_web_serial_input_tail, memory_order_relaxed);
         uint32_t serial_head = atomic_load_explicit(
             &rk_web_serial_input_head, memory_order_acquire);
+        int64_t now_ms = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+        bool kick_serial = false;
 
         /*
          * Do not burst a complete browser submission into the emulated
          * UART.  In particular, a TTY handoff can leave only a small RX
-         * window while the outgoing process is being reaped.  Advancing one
-         * byte per timer tick gives the guest a scheduling opportunity
-         * between bytes and keeps the remainder recoverably queued here.
+         * window while the outgoing process is being reaped. Match the native
+         * mixed-input harness's proven ten-millisecond pacing so the guest has
+         * a scheduling opportunity between bytes and the remainder stays
+         * recoverably queued here.
          */
-        if (serial_tail != serial_head) {
+        if (serial_tail != serial_head &&
+            now_ms >= rk_web_serial_input_next_ms) {
             int writable = qemu_chr_be_can_write(rk_web_serial);
 
             if (writable > 0) {
@@ -178,13 +184,18 @@ static void rk_web_drain_requests(void)
                                       memory_order_release);
                 atomic_fetch_add_explicit(&rk_web_interaction_generation, 1,
                                           memory_order_release);
+                rk_web_serial_input_next_ms =
+                    now_ms + RK_WEB_SERIAL_INPUT_INTERVAL_MS;
             }
-            /*
-             * A full emulated UART means the guest must service its receive
-             * IRQ before this queue can advance. Keep breaking translated
-             * execution while input remains pending; otherwise no later byte
-             * exists to provide the wakeup and the queue can stall forever.
-            */
+            kick_serial = true;
+        }
+        /*
+         * A full emulated UART means the guest must service its receive IRQ
+         * before this queue can advance. Break translated execution after a
+         * delivered byte or a due-but-blocked attempt. The deliberate pacing
+         * interval itself needs no repeated CPU exits.
+         */
+        if (kick_serial) {
             rk_web_kick_vcpus();
         }
     }
